@@ -1,4 +1,7 @@
 import os
+import time
+from collections import deque
+from threading import Lock
 
 import alpaca_trade_api as tradeapi
 import click
@@ -21,12 +24,48 @@ load_dotenv()
 # BASE_URL = os.getenv("APCA_API_BASE_URL") # Will be read in AlpacaService.__init__
 
 
+class RateLimiter:
+    """Simple thread-safe rate limiter using a sliding window."""
+
+    def __init__(self, max_calls: int, period: float) -> None:
+        self.max_calls = max_calls
+        self.period = period
+        self._lock = Lock()
+        self._calls: deque[float] = deque()
+
+    def acquire(self) -> None:
+        """Block until a new call is allowed under the rate limit."""
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                # Remove timestamps that are outside the rate limiting window.
+                while self._calls and now - self._calls[0] >= self.period:
+                    self._calls.popleft()
+
+                if len(self._calls) < self.max_calls:
+                    self._calls.append(now)
+                    return
+
+                wait_time = self.period - (now - self._calls[0])
+
+            # Sleep outside the lock to avoid blocking other threads attempting to acquire.
+            if wait_time > 0:
+                time.sleep(wait_time)
+            else:
+                # Ensure a yield even if calculations result in zero wait.
+                time.sleep(0)
+
+
 class AlpacaService:
     """Handles Alpaca API interactions."""
 
     def __init__(self):
         self.api = None  # Initialize api to None
         self.error_message = None  # Initialize error_message to None
+        self._rate_limiters = (
+            RateLimiter(10, 1),   # 10 requests per second burst limit
+            RateLimiter(200, 60), # 200 requests per minute overall limit
+        )
 
         # Read environment variables inside __init__ to be responsive to monkeypatching in tests
         api_key = os.getenv("APCA_API_KEY_ID")
@@ -44,6 +83,7 @@ class AlpacaService:
 
         try:
             self.api = tradeapi.REST(api_key, api_secret, base_url=effective_base_url)
+            self._apply_rate_limit()
             self.api.get_account()  # Test connection
             # If successful, self.error_message remains None (or explicitly set it if preferred)
             print(Fore.GREEN + f"Successfully connected to Alpaca API at {effective_base_url}.")
@@ -60,6 +100,7 @@ class AlpacaService:
         if not self.api:
             return {"error": "API not initialized (unknown reason)."}
         try:
+            self._apply_rate_limit()
             account = self.api.get_account()
             return {
                 "Account Number": account.account_number,
@@ -87,6 +128,7 @@ class AlpacaService:
             # Use get_latest_quotes for multiple symbols
             # Note: The SDK's get_latest_quotes might return a dictionary where keys are symbols
             # and values are quote objects.
+            self._apply_rate_limit()
             quote_data = self.api.get_latest_quotes(symbols)
 
             # Process the quote data into a more consistent format if needed
@@ -103,6 +145,11 @@ class AlpacaService:
             return processed_quotes
         except Exception as e:
             return {"error": f"Failed to fetch quotes: {e}"}
+
+    def _apply_rate_limit(self) -> None:
+        """Ensure API calls adhere to Alpaca's rate limits."""
+        for limiter in self._rate_limiters:
+            limiter.acquire()
 
 
 class TradeApp(App):
