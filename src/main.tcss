@@ -1,29 +1,13 @@
-/* Optional: Add custom Textual CSS here */
-
-/* Example:
-Screen {
-    layout: vertical;
+#quotes_table {
+    height: auto;
 }
 
-#main_label {
+.action_button {
     width: 100%;
-    text-align: center;
-    padding: 1 2;
-    background: $primary-background-darken-2;
-    color: $text;
+    margin: 0 1;
 }
 
-#status_bar {
-    width: 100%;
-    text-align: center;
-    padding: 0 1;
-    background: $boost;
-    color: $text;
-    dock: bottom;
-}
-
-#main_container {
+.action_cell {
+    layout: horizontal;
     align: center middle;
-    height: 100%;
 }
-*/

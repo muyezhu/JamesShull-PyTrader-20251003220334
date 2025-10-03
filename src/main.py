@@ -1,4 +1,5 @@
 import os
+import json
 
 import alpaca_trade_api as tradeapi
 import click
@@ -8,7 +9,7 @@ from dotenv import load_dotenv
 from textual.app import App, ComposeResult
 from textual.containers import Container
 from textual.reactive import reactive
-from textual.widgets import Footer, Header, Label, Markdown, Static
+from textual.widgets import Button, DataTable, Footer, Header, Label, Markdown, Static
 
 # Initialize colorama
 colorama_init(autoreset=True)
@@ -71,6 +72,28 @@ class AlpacaService:
         except Exception as e:
             return {"error": f"Failed to fetch account info: {e}"}
 
+    def get_quotes(self, symbols: list[str]):
+        """Fetches the latest quotes for a list of symbols."""
+        if not self.api:
+            return {"error": "API not initialized."}
+        if not symbols:
+            return []  # No symbols to fetch
+        try:
+            # Alpaca API's get_latest_quotes expects symbols as a list
+            quotes_data = self.api.get_latest_quotes(symbols)
+            processed_quotes = []
+            for symbol, quote in quotes_data.items():
+                processed_quotes.append(
+                    {
+                        "symbol": symbol,
+                        # For simplicity, using bid price as the current price
+                        "price": f"{quote.bid_price:.2f}",
+                    }
+                )
+            return processed_quotes
+        except Exception as e:
+            return {"error": f"Failed to fetch quotes: {e}"}
+
 
 class TradeApp(App):
     """A Textual app for Alpaca Trading."""
@@ -81,15 +104,22 @@ class TradeApp(App):
         ("q", "quit", "Quit"),
         ("d", "toggle_dark", "Toggle Dark Mode"),
         ("v", "view_account", "View Account"),
+        ("w", "view_watchlist", "View Watchlist"),
         ("p", "place_order_screen", "Place Order"),
     ]
 
     CSS_PATH = "main.tcss"
 
-    def __init__(self):
+    def __init__(
+        self,
+        symbols: list[str] | None = None,
+        test_mode: bool = False,
+    ):
         super().__init__()
+        self.symbols = symbols if symbols is not None else []
         self.alpaca_service = AlpacaService()
         self.account_info_widget_id = "account_info_display"
+        self.test_mode = test_mode
 
     def compose(self) -> ComposeResult:
         """Create child widgets for the app."""
@@ -97,6 +127,7 @@ class TradeApp(App):
         yield Container(
             Label("Welcome to Alpaca TUI Trader!", id="main_label"),
             Markdown("", id=self.account_info_widget_id),  # For displaying account info
+            DataTable(id="quotes_table", show_header=True, fixed_rows=1),
             Static(
                 "Press 'v' to view account, 'p' to place an order, 'q' to quit.",
                 id="status_bar",
@@ -107,6 +138,15 @@ class TradeApp(App):
 
     def on_mount(self) -> None:
         """Called when app starts."""
+        if self.test_mode:
+            self.set_timer(3, self.action_quit)
+
+        table = self.query_one(DataTable)
+        table.add_column("Symbol", key="symbol")
+        table.add_column("Price", key="price")
+        table.add_column("Action", key="action")
+        table.visible = False  # Initially hidden
+
         if self.alpaca_service.error_message:
             self.query_one("#main_label", Label).update(
                 Fore.RED + self.alpaca_service.error_message
@@ -117,7 +157,10 @@ class TradeApp(App):
             )
         else:
             self.query_one("#main_label", Label).update("Alpaca TUI Trader")
-            self.action_view_account()  # Optionally load account info on startup
+            if self.symbols:
+                self.action_view_watchlist()
+            else:
+                self.action_view_account()
 
     def action_toggle_dark(self) -> None:
         """An action to toggle dark mode."""
@@ -126,12 +169,73 @@ class TradeApp(App):
             f"Dark mode {'on' if self.dark else 'off'}"
         )
 
+    def action_view_watchlist(self) -> None:
+        """Fetches and displays the watchlist."""
+        self.query_one("#status_bar", Static).update("Fetching watchlist...")
+        table = self.query_one(DataTable)
+        table.visible = True
+        table.clear()  # Clear previous data
+
+        # Hide account info when viewing watchlist
+        self.query_one(f"#{self.account_info_widget_id}", Markdown).visible = False
+
+        quotes = self.alpaca_service.get_quotes(self.symbols)
+
+        if quotes and "error" not in quotes:
+            for quote in quotes:
+                # Each row will have a buy and sell button
+                buy_button = Button("Buy", variant="success", classes="action_button")
+                buy_button.symbol = quote["symbol"]  # Attach symbol to button
+                sell_button = Button("Sell", variant="error", classes="action_button")
+                sell_button.symbol = quote["symbol"]  # Attach symbol to button
+
+                # The action cell contains both buttons
+                action_cell = Container(buy_button, sell_button, classes="action_cell")
+
+                table.add_row(
+                    quote["symbol"],
+                    f"${quote['price']}",
+                    action_cell,
+                    key=quote["symbol"],
+                )
+            self.query_one("#status_bar", Static).update("Watchlist updated.")
+            self.query_one("#main_label", Label).update("Watchlist")
+        elif quotes and "error" in quotes:
+            self.query_one("#status_bar", Static).update(
+                f"Error fetching watchlist: {quotes['error']}"
+            )
+        else:
+            self.query_one("#status_bar", Static).update("No symbols in watchlist.")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Handle button press events."""
+        if "action_button" in event.button.classes:
+            symbol = event.button.symbol
+            if event.button.variant == "success":
+                self.action_buy(symbol)
+            elif event.button.variant == "error":
+                self.action_sell(symbol)
+
+    def action_buy(self, symbol: str) -> None:
+        """Placeholder for buy action."""
+        self.query_one("#status_bar", Static).update(f"Attempting to buy {symbol}...")
+        print(f"Buying {symbol}")
+
+    def action_sell(self, symbol: str) -> None:
+        """Placeholder for sell action."""
+        self.query_one("#status_bar", Static).update(f"Attempting to sell {symbol}...")
+        print(f"Selling {symbol}")
+
     def action_view_account(self) -> None:
         """Fetches and displays account information."""
         self.query_one("#status_bar", Static).update("Fetching account information...")
-        account_data = self.alpaca_service.get_account_info()
 
+        # Hide watchlist table when viewing account info
+        self.query_one(DataTable).visible = False
         display_widget = self.query_one(f"#{self.account_info_widget_id}", Markdown)
+        display_widget.visible = True
+
+        account_data = self.alpaca_service.get_account_info()
 
         if account_data and "error" not in account_data:
             self.account_info = account_data  # Update reactive variable
@@ -176,9 +280,23 @@ def cli():
 
 
 @cli.command()
-def run_tui():  # Renamed from 'run' to avoid conflict with Makefile target if main.py is called directly
+@click.option("--symbol", help="Stock symbol to watch.", multiple=True)
+@click.option("--test-mode", is_flag=True, help="Run in test mode and exit after a few seconds.")
+def run_tui(symbol, test_mode):  # Renamed from 'run' to avoid conflict with Makefile target if main.py is called directly
     """Run the TUI application."""
-    app = TradeApp()
+    symbols = list(symbol)
+    if os.path.exists("watch.json"):
+        try:
+            with open("watch.json") as f:
+                data = json.load(f)
+                symbols.extend(data.get("symbols", []))
+        except (json.JSONDecodeError, IOError) as e:
+            print(Fore.RED + f"Error reading watch.json: {e}")
+
+    # Remove duplicates and ensure symbols are uppercase
+    symbols = sorted([s.upper() for s in set(symbols)])
+
+    app = TradeApp(symbols=symbols, test_mode=test_mode)
     app.run()
     print(Style.RESET_ALL)  # Reset colors when app exits
 
