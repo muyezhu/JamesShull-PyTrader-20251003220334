@@ -52,7 +52,7 @@ def alpaca_service_valid_keys(monkeypatch, respx_mock: MockRouter):
     route = respx_mock.get(f"{MOCK_PAPER_URL}/v2/account").respond(json={"status": "ACTIVE", "account_number": "mock_fixture_account"})
 
     respx_mock.start() # Explicitly start the router
-    service = AlpacaService()
+    service = AlpacaService(enable_rate_limit_logging=False)  # Disable logging for tests
     respx_mock.stop() # Stop router after instantiation
 
     assert route.called, f"Initial /v2/account mock was not called for {MOCK_PAPER_URL}"
@@ -75,7 +75,7 @@ def alpaca_service_no_keys(monkeypatch): # Removed respx_mock as it's not used w
     # No need to mock http call here as it should fail before that due to missing keys.
     # AlpacaService's __init__ checks for keys first.
 
-    service = AlpacaService()
+    service = AlpacaService(enable_rate_limit_logging=False)  # Disable logging for tests
     return service
 
 def test_alpaca_service_init_no_keys(alpaca_service_no_keys: AlpacaService):
@@ -151,7 +151,7 @@ def test_alpaca_service_init_connection_failure(respx_mock: MockRouter, monkeypa
     route = respx_mock.get(f"{failure_url}/v2/account").respond(status_code=503)
 
     respx_mock.start()
-    service = AlpacaService()
+    service = AlpacaService(enable_rate_limit_logging=False)  # Disable logging for tests
     respx_mock.stop()
 
     assert route.called, f"Initial /v2/account mock was not called for {failure_url}"
