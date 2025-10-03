@@ -9,6 +9,7 @@ dependencies = [
     "colorama",
     "alpaca-trade-api",
     "python-dotenv", # For managing API keys
+    "requests-ratelimiter",
 ]
 requires-python = ">=3.8"
 readme = "README.md"

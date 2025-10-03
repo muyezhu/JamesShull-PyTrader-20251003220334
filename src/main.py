@@ -5,6 +5,7 @@ import click
 from colorama import Fore, Style
 from colorama import init as colorama_init
 from dotenv import load_dotenv
+from requests_ratelimiter import LimiterAdapter
 from textual.app import App, ComposeResult
 from textual.containers import Container
 from textual.reactive import reactive
@@ -24,7 +25,7 @@ load_dotenv()
 class AlpacaService:
     """Handles Alpaca API interactions."""
 
-    def __init__(self):
+    def __init__(self, use_rate_limiter: bool = True):
         self.api = None  # Initialize api to None
         self.error_message = None  # Initialize error_message to None
 
@@ -44,9 +45,14 @@ class AlpacaService:
 
         try:
             self.api = tradeapi.REST(api_key, api_secret, base_url=effective_base_url)
-            self.api.get_account()  # Test connection
+            if use_rate_limiter:
+                # Create a rate-limiter adapter and mount it to the existing session
+                adapter = LimiterAdapter(per_second=10, per_minute=200)
+                self.api._session.mount("https://", adapter)
+                self.api._session.mount("http://", adapter)
+            # self.api.get_account()  # Connection will be tested by the first actual API call.
             # If successful, self.error_message remains None (or explicitly set it if preferred)
-            print(Fore.GREEN + f"Successfully connected to Alpaca API at {effective_base_url}.")
+            # print(Fore.GREEN + f"Successfully connected to Alpaca API at {effective_base_url}.")
         except Exception as e:
             self.api = None # Ensure api is None on connection failure
             self.error_message = f"Failed to connect to Alpaca API at {effective_base_url}: {e}"
@@ -170,9 +176,10 @@ class TradeApp(App):
 
     def action_toggle_dark(self) -> None:
         """An action to toggle dark mode."""
-        self.dark = not self.dark
+        self.screen.toggle_class("-dark-mode")
+        is_dark = self.screen.has_class("-dark-mode")
         self.query_one("#status_bar", Static).update(
-            f"Dark mode {'on' if self.dark else 'off'}"
+            f"Dark mode {'on' if is_dark else 'off'}"
         )
 
     async def action_refresh_quotes(self) -> None:

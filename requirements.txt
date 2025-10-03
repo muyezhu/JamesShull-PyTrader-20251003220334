@@ -61,6 +61,8 @@ propcache==0.3.2
     #   yarl
 pygments==2.19.2
     # via rich
+pyrate-limiter==2.10.0
+    # via requests-ratelimiter
 python-dateutil==2.9.0.post0
     # via pandas
 python-dotenv==1.1.1
@@ -70,7 +72,11 @@ pytz==2025.2
 pyyaml==6.0.1
     # via alpaca-trade-api
 requests==2.32.4
-    # via alpaca-trade-api
+    # via
+    #   alpaca-trade-api
+    #   requests-ratelimiter
+requests-ratelimiter==0.7.0
+    # via alpaca-tui-trader (pyproject.toml)
 rich==14.0.0
     # via textual
 six==1.17.0
