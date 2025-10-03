@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import json
 import os
 
 import alpaca_trade_api as tradeapi
@@ -5,6 +8,9 @@ import click
 from colorama import Fore, Style
 from colorama import init as colorama_init
 from dotenv import load_dotenv
+from rich import box
+from rich.console import Console
+from rich.table import Table
 from textual.app import App, ComposeResult
 from textual.containers import Container
 from textual.reactive import reactive
@@ -70,6 +76,54 @@ class AlpacaService:
             }
         except Exception as e:
             return {"error": f"Failed to fetch account info: {e}"}
+
+    def get_quote_for_symbol(self, symbol: str):
+        """Fetch the latest quote for the provided symbol."""
+
+        if self.error_message and not self.api:
+            return {"error": self.error_message}
+
+        if not self.api:
+            return {"error": "API not initialized (unknown reason)."}
+
+        try:
+            quote = self.api.get_latest_quote(symbol)
+            return {
+                "symbol": symbol.upper(),
+                "bid_price": float(quote.bid_price) if quote.bid_price is not None else None,
+                "ask_price": float(quote.ask_price) if quote.ask_price is not None else None,
+                "bid_size": int(quote.bid_size) if quote.bid_size is not None else None,
+                "ask_size": int(quote.ask_size) if quote.ask_size is not None else None,
+                "timestamp": str(quote.timestamp) if quote.timestamp else "",
+            }
+        except Exception as exc:
+            return {"error": f"Failed to fetch quote for {symbol}: {exc}"}
+
+    def submit_market_order(self, symbol: str, side: str, quantity: int):
+        """Submit a market order with the provided side and quantity."""
+
+        if self.error_message and not self.api:
+            return {"error": self.error_message}
+
+        if not self.api:
+            return {"error": "API not initialized (unknown reason)."}
+
+        try:
+            order = self.api.submit_order(
+                symbol=symbol,
+                qty=quantity,
+                side=side,
+                type="market",
+                time_in_force="day",
+            )
+            return {
+                "id": order.id,
+                "symbol": symbol.upper(),
+                "side": side,
+                "quantity": quantity,
+            }
+        except Exception as exc:
+            return {"error": f"Failed to submit {side} order for {symbol}: {exc}"}
 
 
 class TradeApp(App):
@@ -196,6 +250,146 @@ def check_price(symbol: str):
         + f"Price of {symbol}: $150.00 (dummy data)"
         + Style.RESET_ALL
     )
+
+
+def _load_symbols(symbols: tuple[str, ...], watch_file: str) -> list[str]:
+    """Derive the list of symbols to watch from CLI args or a JSON file."""
+
+    if symbols:
+        return [sym.upper() for sym in symbols]
+
+    if os.path.exists(watch_file):
+        try:
+            with open(watch_file, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except json.JSONDecodeError as exc:
+            raise click.ClickException(
+                f"Unable to parse watch list file '{watch_file}': {exc}"
+            ) from exc
+
+        if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+            raise click.ClickException(
+                f"Watch list file '{watch_file}' must contain a JSON array of symbols."
+            )
+
+        if not data:
+            raise click.ClickException(
+                f"Watch list file '{watch_file}' does not contain any symbols."
+            )
+
+        return [item.upper() for item in data]
+
+    raise click.ClickException(
+        "No symbols provided. Use --symbol or ensure a watch.json file is present."
+    )
+
+
+def _render_watch_table(console: Console, quotes: list[dict[str, object]]) -> None:
+    """Render the watch list quotes using Rich."""
+
+    table = Table(title="Watch List Quotes", box=box.SIMPLE_HEAVY)
+    table.add_column("Symbol", style="bold")
+    table.add_column("Bid", justify="right")
+    table.add_column("Ask", justify="right")
+    table.add_column("Bid Size", justify="right")
+    table.add_column("Ask Size", justify="right")
+    table.add_column("Last Update")
+    table.add_column("Actions", style="cyan")
+
+    for quote in quotes:
+        if "error" in quote:
+            table.add_row(quote.get("symbol", ""), "-", "-", "-", "-", "-", quote["error"])
+            continue
+
+        bid_price = quote["bid_price"]
+        ask_price = quote["ask_price"]
+        bid_size = quote["bid_size"]
+        ask_size = quote["ask_size"]
+        timestamp = quote["timestamp"]
+        symbol = quote["symbol"]
+        action_text = f"Buy: buy {symbol} | Sell: sell {symbol}"
+
+        table.add_row(
+            symbol,
+            f"${bid_price:,.2f}" if bid_price is not None else "-",
+            f"${ask_price:,.2f}" if ask_price is not None else "-",
+            f"{bid_size:,}" if bid_size is not None else "-",
+            f"{ask_size:,}" if ask_size is not None else "-",
+            timestamp,
+            action_text,
+        )
+
+    console.print(table)
+
+
+@cli.command()
+@click.option(
+    "--symbol",
+    "symbols",
+    multiple=True,
+    help="One or more stock symbols to watch. Overrides the watch file if provided.",
+)
+@click.option(
+    "--watch-file",
+    default="watch.json",
+    show_default=True,
+    help="Path to a JSON file containing a list of stock symbols to watch.",
+)
+def watch(symbols: tuple[str, ...], watch_file: str):
+    """Display quotes for the given symbols with options to buy or sell."""
+
+    symbol_list = _load_symbols(symbols, watch_file)
+    alpaca_service = AlpacaService()
+
+    if alpaca_service.error_message:
+        raise click.ClickException(alpaca_service.error_message)
+
+    console = Console()
+
+    while True:
+        quotes = []
+        for sym in symbol_list:
+            quote = alpaca_service.get_quote_for_symbol(sym)
+            quote.setdefault("symbol", sym)
+            quotes.append(quote)
+
+        console.clear()
+        _render_watch_table(console, quotes)
+
+        action = click.prompt(
+            "Choose an action",
+            type=click.Choice(["buy", "sell", "refresh", "quit"], case_sensitive=False),
+            default="refresh",
+        ).lower()
+
+        if action == "quit":
+            console.print("Exiting watch list.")
+            break
+
+        if action == "refresh":
+            continue
+
+        chosen_symbol = click.prompt(
+            "Enter the symbol",
+            type=click.Choice(symbol_list, case_sensitive=False),
+        ).upper()
+        quantity = click.prompt("Enter quantity", type=int, default=1)
+
+        result = alpaca_service.submit_market_order(
+            symbol=chosen_symbol,
+            side=action,
+            quantity=quantity,
+        )
+
+        if "error" in result:
+            console.print(Fore.RED + result["error"])
+        else:
+            console.print(
+                Fore.GREEN
+                + f"Submitted {action} order for {result['quantity']} shares of {result['symbol']} (order id: {result['id']})."
+            )
+
+        click.pause(info="Press any key to refresh the quotes...")
 
 
 if __name__ == "__main__":
